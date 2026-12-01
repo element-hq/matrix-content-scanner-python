@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, Mock
 
 from multidict import CIMultiDict, CIMultiDictProxy, MultiMapping
 
-from matrix_content_scanner.scanner.scanner import CacheEntry
+from matrix_content_scanner.scanner.scanner import CacheEntry, MediaCache
 from matrix_content_scanner.utils.constants import ErrCode
 from matrix_content_scanner.utils.errors import (
     ContentScannerRestError,
@@ -188,7 +188,6 @@ class ScannerTestCase(IsolatedAsyncioTestCase):
         entry: CacheEntry = self.scanner._result_cache[cache_key]
         self.scanner._result_cache[cache_key] = CacheEntry(
             result=entry.result,
-            media=entry.media,
             media_hash="BAD_HASH",
             info=entry.info,
         )
@@ -200,6 +199,76 @@ class ScannerTestCase(IsolatedAsyncioTestCase):
 
         # Also check that the file has only been re-downloaded once.
         self.assertEqual(self.downloader_mock.call_count, 2)
+
+    async def test_cache_max_total_size(self) -> None:
+        """Tests that cached media is evicted when the total size limit is reached,
+        while keeping the scan result.
+        """
+        mcs = get_content_scanner(
+            {"result_cache": {"max_total_file_size": str(len(SMALL_PNG))}}
+        )
+        mcs.file_downloader.download_file = self.downloader_mock  # type: ignore[method-assign]
+        scanner = mcs.scanner
+
+        mock_runner = AsyncMock(return_value=0)
+        scanner._run_scan = mock_runner  # type: ignore[method-assign]
+
+        # Scan the file, then a thumbnail of it so the first media gets evicted.
+        await scanner.scan_file(MEDIA_PATH)
+        await scanner.scan_file(
+            MEDIA_PATH, thumbnail_params=to_thumbnail_params({"width": "50"})
+        )
+        self.assertEqual(self.downloader_mock.call_count, 2)
+        self.assertEqual(mock_runner.call_count, 2)
+        self.assertEqual(len(scanner._media_cache), 1)
+
+        # Requesting the file again should re-download it, but not scan it again.
+        media = await scanner.scan_file(MEDIA_PATH)
+        self.assertEqual(media.content, SMALL_PNG)
+        self.assertEqual(self.downloader_mock.call_count, 3)
+        self.assertEqual(mock_runner.call_count, 2)
+
+    def test_media_cache_max_entries(self) -> None:
+        """Tests that MediaCache evicts entries past max_entries even if under the byte
+        size limit.
+        """
+        cache = MediaCache(max_entries=1, max_total_size=1024 * 1024, ttl=60)
+        cache["a"] = self.downloader_res
+        cache["b"] = self.downloader_res
+
+        self.assertEqual(len(cache), 1)
+        self.assertNotIn("a", cache)
+        self.assertIn("b", cache)
+
+    async def test_cache_file_larger_than_max_total_size(self) -> None:
+        """Tests that a file larger than max_total_file_size is scanned normally without
+        caching its content.
+        """
+        mcs = get_content_scanner(
+            {"result_cache": {"max_total_file_size": str(len(SMALL_PNG) - 1)}}
+        )
+        mcs.file_downloader.download_file = self.downloader_mock  # type: ignore[method-assign]
+        scanner = mcs.scanner
+
+        media = await scanner.scan_file(MEDIA_PATH)
+        self.assertEqual(media.content, SMALL_PNG)
+        self.assertEqual(len(scanner._media_cache), 0)
+
+        await scanner.scan_file(MEDIA_PATH)
+        self.assertEqual(self.downloader_mock.call_count, 2)
+
+    def test_cache_max_file_size_capped(self) -> None:
+        """Tests that max_file_size is capped to max_total_file_size."""
+        scanner = get_content_scanner(
+            {
+                "result_cache": {
+                    "max_file_size": "2MB",
+                    "max_total_file_size": "1MB",
+                }
+            }
+        ).scanner
+
+        self.assertEqual(scanner._max_size_to_cache, 1_000_000)
 
     async def test_different_encryption_key(self) -> None:
         """Tests that if some of the file's metadata changed, we don't match against the

@@ -14,6 +14,7 @@ from jsonschema import ValidationError, validate
 from matrix_content_scanner.utils.errors import ConfigError
 
 _ONE_WEEK_SECONDS = 604800.0
+_FOUR_GIBIBYTES = float(4 * 1024**3)
 _X25519_PRIVATE_KEY_BYTES = 32
 
 
@@ -115,6 +116,7 @@ _config_schema = {
                     "items": {"type": "integer"},
                 },
                 "max_file_size": {"type": ["string", "number"]},
+                "max_total_file_size": {"type": ["string", "number"]},
             },
         },
     },
@@ -148,6 +150,7 @@ class ResultCacheConfig:
     ttl: float = attr.ib(default=_ONE_WEEK_SECONDS, converter=_parse_duration)
     exit_codes_to_ignore: Optional[List[int]] = None
     max_file_size: Optional[float] = attr.ib(default=None, converter=_parse_size)
+    max_total_file_size: float = attr.ib(default=_FOUR_GIBIBYTES, converter=_parse_size)
 
 
 @attr.s(auto_attribs=True, frozen=True, slots=True)
