@@ -89,6 +89,13 @@ FROM docker.io/library/python:${PYTHON_VERSION}-slim
 # wheel from gitlab.matrix.org later, which comes with libolm already compiled.
 RUN apt-get update -qq && apt-get install -qq libmagic1 c-icap && rm -rf /var/lib/apt/lists/*
 
+# Dependencies are already installed in the builder. Drop pip, the base image's
+# unversioned symlink, and the bootstrap wheel bundled with ensurepip.
+# These pip versions, although not used at all at runtime, can set off vuln scanners.
+RUN python -m pip uninstall --yes pip \
+  && rm -f /usr/local/bin/pip \
+  && rm -rf /usr/local/lib/python*/ensurepip
+
 # Copy the necessary project files into the image.
 COPY --from=builder /install /usr/local
 
