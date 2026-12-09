@@ -113,7 +113,7 @@ canonicaljson = ">=1.6.3"
 
 [tool.poetry.dev-dependencies]
 # for linting and formatting
-ruff = "^0.17.5"
+ruff = "^0.17.6"
 # for type checking
 mypy = "*"
 types-jsonschema = ">=4.26.0.20260518"
