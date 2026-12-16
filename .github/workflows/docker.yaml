@@ -30,7 +30,7 @@ jobs:
 
       - name: Calculate docker image tag
         id: set-tag
-        uses: docker/metadata-action@8e671d84a3bd81afdfc4fdbb96a42b07c2a80934 # master
+        uses: docker/metadata-action@01ed1929589cb9e989fddceac0e29eb4f95e62e5 # master
         with:
           images: vectorim/matrix-content-scanner
           # Don't automatically set the `latest` tag.
