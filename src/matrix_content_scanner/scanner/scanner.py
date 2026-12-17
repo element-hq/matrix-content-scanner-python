@@ -9,7 +9,7 @@ import os
 import subprocess
 from asyncio import Future
 from pathlib import Path
-from typing import TYPE_CHECKING, Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
 import attr
 import magic
@@ -40,11 +40,6 @@ class CacheEntry:
     # The result of the scan: True if the scan passed, False otherwise.
     result: bool
 
-    # The media that was scanned, so we can return it in future requests. We only cache
-    # it if the scan succeeded and the file's size does not exceed the configured limit,
-    # otherwise it's None.
-    media: Optional[MediaDescription] = None
-
     # Hash of the media content, so we can make sure no malicious servers changed the file
     # since we've scanned it (e.g. if we need to re-download it because the file was too
     # big). None if the scan failed.
@@ -52,6 +47,23 @@ class CacheEntry:
 
     # Info to include in the FileDirtyError if the scan failed.
     info: Optional[str] = None
+
+
+class MediaCache(TTLCache[str, MediaDescription]):
+    """TTL cache for scanned media, limiting both total content size and entry count."""
+
+    def __init__(self, max_entries: int, max_total_size: float, ttl: float):
+        super().__init__(
+            maxsize=max_total_size,
+            ttl=ttl,
+            getsizeof=lambda media: len(media.content),
+        )
+        self._max_entries = max_entries
+
+    def __setitem__(self, key: str, value: MediaDescription, *args: Any) -> None:
+        super().__setitem__(key, value, *args)
+        while len(self) > self._max_entries:
+            self.popitem()
 
 
 class Scanner:
@@ -69,12 +81,32 @@ class Scanner:
             ttl=mcs.config.result_cache.ttl,
         )
 
+        self._media_cache = MediaCache(
+            max_entries=mcs.config.result_cache.max_size,
+            max_total_size=mcs.config.result_cache.max_total_file_size,
+            ttl=mcs.config.result_cache.ttl,
+        )
+
         if mcs.config.result_cache.exit_codes_to_ignore is None:
             self._exit_codes_to_ignore = []
         else:
             self._exit_codes_to_ignore = mcs.config.result_cache.exit_codes_to_ignore
 
-        self._max_size_to_cache = mcs.config.result_cache.max_file_size
+        max_total_file_size = mcs.config.result_cache.max_total_file_size
+        max_file_size = mcs.config.result_cache.max_file_size
+        if max_file_size is None:
+            self._max_size_to_cache = max_total_file_size
+        elif max_file_size > max_total_file_size:
+            logger.warning(
+                "result_cache.max_file_size (%s) is larger than"
+                " result_cache.max_total_file_size (%s), capping to %s",
+                format_size(max_file_size),
+                format_size(max_total_file_size),
+                format_size(max_total_file_size),
+            )
+            self._max_size_to_cache = max_total_file_size
+        else:
+            self._max_size_to_cache = max_file_size
 
         # List of MIME types we should allow.
         # If None, we fall back to `_blocked_mimetypes`.
@@ -222,8 +254,9 @@ class Scanner:
                 # into the new error.
                 raise FileDirtyError(info=cache_entry.info)
 
-            if cache_entry.media is not None:
-                return cache_entry.media
+            cached_media = self._media_cache.get(cache_key)
+            if cached_media is not None:
+                return cached_media
 
             # If we don't have the media cached
             logger.info(
@@ -282,7 +315,6 @@ class Scanner:
                 # If the test fails, don't store the media to save memory.
                 self._result_cache[cache_key] = CacheEntry(
                     result=False,
-                    media=None,
                     info=e.info,
                 )
 
@@ -292,12 +324,7 @@ class Scanner:
         if cacheable:
             logger.info("Caching scan success")
 
-            cached_media: Optional[MediaDescription] = media
-
-            if (
-                self._max_size_to_cache is not None
-                and len(media.content) > self._max_size_to_cache
-            ):
+            if len(media.content) > self._max_size_to_cache:
                 # Don't cache the file's content if it exceeds the maximum allowed file
                 # size, to minimise memory usage.
                 logger.info(
@@ -305,8 +332,9 @@ class Scanner:
                     format_size(len(media.content)),
                     format_size(self._max_size_to_cache),
                 )
-
-                cached_media = None
+                self._media_cache.pop(cache_key, None)
+            else:
+                self._media_cache[cache_key] = media
 
             # Hash the media, that way if we need to re-download the file we can make sure
             # it's the right one. We get a hex digest in case we want to print it later.
@@ -314,7 +342,6 @@ class Scanner:
 
             self._result_cache[cache_key] = CacheEntry(
                 result=True,
-                media=cached_media,
                 media_hash=media_hash,
             )
 
