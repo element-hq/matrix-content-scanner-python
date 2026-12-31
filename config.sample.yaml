@@ -59,9 +59,11 @@ scan:
 # "example.com/abc" and the result for the scan of the  *thumbnail* of "example.com/abc"
 # will be stored in two separate entries.
 #
-# Each entry in the cache includes the result of the scan as well as a copy of the media
-# that was scanned. If the media fails the scan, however, or is larger than the configured
-# maximum size (if set), no copy of the media is stored in the result cache.
+# Each entry in the cache includes the result of the scan. For files that pass the scan,
+# a copy of the media is also kept in a separate cache (subject to the configured size
+# limits) so it can be returned without downloading it again. If the media isn't cached
+# (because it failed the scan, exceeded the size limit, or was evicted), the file is
+# downloaded again on the next request without being written to disk or scanned.
 result_cache:
     # List of exit codes from the scanning script that shouldn't cause the result of the
     # scan to be cached for future requests.
@@ -69,9 +71,9 @@ result_cache:
     # script's exit code).
     exit_codes_to_ignore: [1, 2]
 
-    # Maximum number of results that can be stored in the cache. If more files are
-    # scanned before existing items reach their TTL, the least-recently accessed will be
-    # evicted.
+    # Maximum number of entries that can be stored in the result and media caches. If
+    # more files are scanned before existing items reach their TTL, the least-recently
+    # accessed will be evicted.
     # Optional, defaults to 1024.
     max_size: 2048
 
@@ -82,8 +84,14 @@ result_cache:
     # The maximum cachable file size. If a file is bigger than this size, a copy of it
     # will be not be cached even if the scan succeeds. If the file is requested again, it
     # is downloaded again from the homeserver, but is not written to disk or scanned.
-    # Optional, defaults to no maximum size.
+    # Capped at `max_total_file_size`.
+    # Optional, defaults to `max_total_file_size`.
     max_file_size: "100MB"
+
+    # The maximum total size of cached file contents. When exceeded, the least-recently
+    # accessed files are evicted from the media cache while keeping their scan results.
+    # Optional, defaults to 4GiB.
+    max_total_file_size: "4GiB"
 
 
 # Configuration for downloading files.
